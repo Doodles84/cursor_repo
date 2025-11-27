@@ -1,0 +1,285 @@
+# Spark Modules
+from pyspark.sql import SparkSession, Window, DataFrame
+from pyspark.sql.functions import *
+from pyspark.sql.types import *
+
+# Mandatory
+import argparse, traceback, timeit
+from datetime import datetime, timedelta, date
+from functools import reduce
+
+@dlt.table(
+    name="mv_pa4_daily_revenue_report"
+)
+def get_pa4_daily_revenue_report():
+
+     
+    report_df = spark.sql(
+        f"""
+        select 
+        --KPI.*, 
+        KPI.event_date,
+        KPI.device,
+        KPI.platform,
+        KPI.studio,
+        KPI.product,
+        KPI.item_id,
+        KPI.item_type,
+        KPI.item_name_raw,
+        KPI.clean_full_item_name,
+        KPI.clean_short_item_name,
+        KPI.title_english,
+        KPI.title_japanese,
+        KPI.title_korean,
+        KPI.title_french,
+        KPI.title_swedish,
+        KPI.title_chinese,
+        KPI.acquisition_type,
+        KPI.retailer,
+        KPI.country,
+        KPI.country_name,
+        KPI.currency,
+        KPI.sale_price,
+        KPI.base_price,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.sales_unit_sold END sales_unit_sold,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.gross_unit_sold END gross_unit_sold,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN KPI.free_unit_sold + KPI.sales_unit_sold ELSE KPI.free_unit_sold END free_unit_sold,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.sales_revenue_usd END sales_revenue_usd,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.gross_revenue_usd END gross_revenue_usd,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.refund_usd END refund_usd,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.gross_refunded_usd END gross_refunded_usd,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.tax_usd END tax_usd,
+        CASE WHEN KPI.product = 'redacted' and KPI.event_date between '2024-12-30' and '2024-12-31' THEN 0 ELSE KPI.net_revenue_usd END net_revenue_usd,
+        TRY_CAST(CASE WHEN TOP_COUNTRY.icon_type IS NULL THEN 'Other' ELSE TOP_COUNTRY.icon_type END AS STRING) AS top_country_full_name,
+        TRY_CAST(CASE WHEN TOP_COUNTRY.icon_value IS NULL THEN 31 ELSE TOP_COUNTRY.icon_value END AS BIGINT) AS top_country_order,
+        TRY_CAST(CASE WHEN LEGION.krafton_region IS NULL THEN 'Other' ELSE LEGION.krafton_region END AS STRING) AS krafton_region
+        from 
+        (
+            SELECT
+                TRY_CAST(SALES.event_date AS DATE) AS event_date,
+                TRY_CAST(LOWER(SALES.device) AS STRING) AS device,
+                TRY_CAST(LOWER(SALES.platform) AS STRING) AS platform,
+                CASE WHEN META.studio IS NOT NULL THEN TRY_CAST(LOWER(META.studio) AS STRING)
+                ELSE 
+                    CASE WHEN studio_lookup.game_code IS NOT NULL THEN studio_lookup.studio
+                    ELSE SALES.game_code
+                    END
+                END AS studio,
+                CASE WHEN META.game IS NOT NULL THEN TRY_CAST(LOWER(META.game) AS STRING)
+                ELSE 
+                    CASE WHEN studio_lookup.game_code IS NOT NULL THEN studio_lookup.game
+                    ELSE SALES.game_code
+                    END
+                END AS product,
+                TRY_CAST(SALES.sku_id AS STRING) AS item_id,
+                TRY_CAST(SALES.product_name AS STRING) AS item_name_raw,
+                CASE WHEN META.item_type IS NOT NULL THEN TRY_CAST(META.item_type AS STRING) ELSE NULL END AS item_type,
+                CASE WHEN META.title_clean IS NOT NULL THEN TRY_CAST(META.title_clean AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END AS clean_full_item_name,
+                CASE WHEN META.title_short IS NOT NULL THEN TRY_CAST(META.title_short AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END AS clean_short_item_name,
+                CASE WHEN META.title_english IS NOT NULL THEN TRY_CAST(META.title_english AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END AS title_english,
+                CASE WHEN META.title_japanese IS NOT NULL THEN TRY_CAST(META.title_japanese AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END AS title_japanese,
+                CASE WHEN META.title_korean IS NOT NULL THEN TRY_CAST(META.title_korean AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END AS title_korean,
+                CASE WHEN META.title_french IS NOT NULL THEN TRY_CAST(META.title_french AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END AS title_french,
+                CASE WHEN META.title_swedish IS NOT NULL THEN TRY_CAST(META.title_swedish AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END  AS title_swedish,
+                CASE WHEN META.title_chinese IS NOT NULL THEN TRY_CAST(META.title_chinese AS STRING) ELSE TRY_CAST(SALES.product_name AS STRING) END  AS title_chinese,
+                TRY_CAST(SALES.acquisition_type AS STRING) AS acquisition_type,
+                TRY_CAST(SALES.retailer AS STRING) AS retailer,
+                TRY_CAST(clean_country.raw_country AS STRING) AS country_iso2,
+                TRY_CAST(clean_country.cleaned_country AS STRING) AS country,
+                TRY_CAST(clean_country.cleaned_country_name AS STRING) AS country_name,
+                TRY_CAST(LOWER(SALES.local_price_currency) AS STRING) AS currency,
+                TRY_CAST(SALES.sale_price AS STRING) AS sale_price,
+                TRY_CAST(SALES.base_price AS STRING) AS base_price,
+                TRY_CAST(SUM(SALES.sales_unit_sold) AS BIGINT) AS sales_unit_sold,
+                TRY_CAST(SUM(SALES.gross_unit_sold) AS BIGINT) AS gross_unit_sold,
+                TRY_CAST(SUM(SALES.free_unit_sold) AS BIGINT) AS free_unit_sold,
+                TRY_CAST(SUM(SALES.sales_revenue_usd) AS DOUBLE) AS sales_revenue_usd,
+                TRY_CAST(SUM(SALES.gross_revenue_usd) AS DOUBLE) AS gross_revenue_usd,
+                TRY_CAST(SUM(SALES.refund_usd) AS DOUBLE) AS refund_usd,
+                TRY_CAST(SUM(SALES.gross_refunded_usd) AS DOUBLE) AS gross_refunded_usd,
+                TRY_CAST(SUM(SALES.tax_usd) AS DOUBLE) AS tax_usd,
+                TRY_CAST(SUM(SALES.net_revenue_usd) AS DOUBLE) AS net_revenue_usd
+            FROM
+            (
+                select distinct game_code, game, studio 
+                from 
+                (
+                    SELECT distinct game_code, game, studio FROM main.log_pa4_meta.studio_lookup
+                    union all
+                    select 'subnautica1' as game_code, 'subnautica' as game ,'unknown worlds' as studio
+                )
+            ) AS studio_lookup
+            LEFT JOIN
+            (   
+                ( -- STEAM Report
+                    SELECT
+                        event_date, 
+                        device, 
+                        platform, 
+                        game_code,
+                        country_code_store, 
+                        TRY_CAST(CASE 
+                                WHEN product_name IS NULL AND sku_id = 'Subnautica' THEN 'Subnautica'
+                                WHEN product_name IS NULL AND sku_id = 'Subnautica Below Zero' THEN 'Subnautica: Below Zero'
+                                WHEN product_name = 'Full' AND sku_id = '9NDCJXL11096' THEN 'Subnautica: Below Zero'
+                                WHEN product_name = 'Full' AND sku_id = 'BX3S1Q5DVHRD' THEN 'Subnautica'
+                                WHEN product_name = 'Full' AND sku_id = '9MTC2CG0PGN7' THEN 'The Callisto Protocol'
+                                WHEN product_name = 'Full' AND sku_id = '9MWG16ZG32TH' THEN 'The Callisto Protocol'
+                                ELSE product_name
+                            END AS STRING) AS product_name, 
+                        sku_id, 
+                        acquisition_type, 
+                        retailer, 
+                        currency AS local_price_currency, 
+                        sale_price AS sale_price, 
+                        base_price AS base_price, 
+                        SUM(sales_unit_sold) as sales_unit_sold,
+                        SUM(gross_unit_sold) as gross_unit_sold, 
+                        SUM(free_unit_sold) as free_unit_sold, 
+                        SUM(sales_revenue_usd) as sales_revenue_usd,
+                        SUM(gross_revenue_usd) as gross_revenue_usd, 
+                        SUM(refund_usd) as refund_usd, 
+                        SUM(gross_refunded_usd) as gross_refunded_usd, 
+                        SUM(tax_usd) as tax_usd, 
+                        SUM(net_revenue_usd) as net_revenue_usd
+                    FROM main.krafton_bi.staging_steam_economy_platform_sales_report_daily
+                    WHERE !(game_code = 'bro' AND sku_id = 'C0MN5DN8KR3F') -- avoid prodcut name "Full" in pubg
+                    AND LOWER(acquisition_type) NOT IN('retail')
+                    GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12
+                )
+                union all
+                ( -- TOTAL Platform Report
+                    SELECT 
+                        event_date, 
+                        device, 
+                        platform, 
+                        game_code,
+                        country_code_store, 
+                        TRY_CAST(CASE 
+                                WHEN product_name IS NULL AND sku_id = 'Subnautica' THEN 'Subnautica'
+                                WHEN product_name IS NULL AND sku_id = 'Subnautica Below Zero' THEN 'Subnautica: Below Zero'
+                                WHEN product_name = 'Full' AND sku_id = '9NDCJXL11096' THEN 'Subnautica: Below Zero'
+                                WHEN product_name = 'Full' AND sku_id = 'BX3S1Q5DVHRD' THEN 'Subnautica'
+                                WHEN product_name = 'Full' AND sku_id = '9MTC2CG0PGN7' THEN 'The Callisto Protocol'
+                                WHEN product_name = 'Full' AND sku_id = '9MWG16ZG32TH' THEN 'The Callisto Protocol'
+                                ELSE product_name
+                            END AS STRING) AS product_name, 
+                        sku_id, 
+                        acquisition_type, 
+                        retailer, 
+                        currency AS local_price_currency, 
+                        NULL AS sale_price, 
+                        NULL AS base_price, 
+                        SUM(sales_unit_sold) as sales_unit_sold,
+                        SUM(gross_unit_sold) as gross_unit_sold, 
+                        SUM(free_unit_sold) as free_unit_sold, 
+                        SUM(sales_revenue_usd) as sales_revenue_usd,
+                        SUM(gross_revenue_usd) as gross_revenue_usd, 
+                        SUM(refund_usd) as refund_usd, 
+                        SUM(gross_refunded_usd) as gross_refunded_usd, 
+                        SUM(tax_usd) as tax_usd, 
+                        SUM(net_revenue_usd) as net_revenue_usd
+                    FROM main.krafton_bi.krafton_economy_platform_sales_report_daily
+                    WHERE platform NOT IN('STEAM') AND !(game_code = 'bro' AND sku_id = 'C0MN5DN8KR3F') -- avoid prodcut name "Full" in pubg
+                    AND LOWER(acquisition_type) NOT IN('retail')
+                    GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12
+                )
+            ) AS SALES
+            ON studio_lookup.game_code = SALES.game_code
+            LEFT JOIN
+            (
+                SELECT DISTINCT
+                title_struct.item_raw AS title_raw,
+                title_struct.item_type AS item_type,
+                title_struct.game_code_raw AS game_code_raw, 
+                title_struct.item_clean AS title_clean,
+                title_struct.item_short AS title_short,
+                title_struct.english AS title_english, 
+                title_struct.japanese AS title_japanese, 
+                title_struct.korean AS title_korean, 
+                title_struct.french AS title_french,
+                title_struct.swedish AS title_swedish, 
+                title_struct.chinese AS title_chinese,
+                title_struct.game AS game,
+                CASE WHEN title_struct.studio = 'bluehole games' THEN 'bluehole' ELSE title_struct.studio end AS studio
+                FROM
+                (
+                    SELECT
+                    item_raw,
+                    item_type,
+                    game_code_raw,
+                    item_clean,
+                    item_short,
+                    english,
+                    japanese,
+                    korean,
+                    french,
+                    swedish,
+                    chinese,
+                    game,
+                    CASE WHEN studio = 'bluehole games' THEN 'bluehole' ELSE studio end AS studio,
+                    MIN(STRUCT(
+                        update_time,
+                        item_raw,
+                        item_type,
+                        game_code_raw,
+                        item_clean,
+                        item_short,
+                        english,
+                        japanese,
+                        korean,
+                        french,
+                        swedish,
+                        chinese,
+                        game,
+                        studio
+                    )) AS title_struct
+                    from main.log_pa4_meta.platform_item_lookup
+                    GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13
+                )
+            ) AS META
+            ON LOWER(SALES.product_name) = LOWER(META.title_raw) AND LOWER(SALES.game_code) = LOWER(META.game_code_raw)
+            LEFT JOIN
+            (
+                SELECT DISTINCT
+                country_struct.iso2 AS raw_country,
+                country_struct.iso3 AS cleaned_country,
+                country_struct.country_name AS cleaned_country_name
+                FROM
+                (
+                    SELECT
+                    iso2,
+                    iso3,
+                    country_name,
+                    lookup_type,
+                    MIN(struct(
+                        update_time,
+                        iso2,
+                        iso3,
+                        country_name,
+                        lookup_type
+                    )) AS country_struct
+                    FROM main_dev.pa4_mart.country_lookup
+                    group by 1,2,3,4
+                )
+            ) AS clean_country
+            ON LOWER(SALES.country_code_store) = clean_country.raw_country
+            group by 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24
+        ) AS KPI
+        LEFT JOIN
+        (
+            SELECT * FROM main_dev.pa4_meta.meta_menu_icon
+            WHERE icon_category = 'top_country'
+        ) AS TOP_COUNTRY
+        ON KPI.country = TOP_COUNTRY.icon_name
+        LEFT JOIN
+        (
+            SELECT distinct country_code AS country_code_iso2, krafton_region FROM main.krafton_meta.meta_krafton_region
+        ) AS LEGION
+        ON LOWER(KPI.country_iso2) = LOWER(LEGION.country_code_iso2)
+        where KPI.studio in('striking distance studios','unknown worlds','krafton studio montreal','tango gameworks','neon giant')
+        AND event_date IS NOT NULL
+        """
+    )
+
+    return report_df
